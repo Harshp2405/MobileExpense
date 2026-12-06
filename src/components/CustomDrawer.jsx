@@ -24,6 +24,22 @@ import { toastMessage } from "../lib/utils/helperFunctions";
 const USER_NAME_KEY = "user_profile_name";
 const DEFAULT_USER_NAME = "Buddy";
 
+/**
+ * Constant-time string comparison to prevent timing attacks when verifying secrets.
+ */
+const timingSafeEqual = (a, b) => {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const aLen = a.length;
+  const bLen = b.length;
+  let result = aLen ^ bLen;
+  for (let i = 0; i < Math.max(aLen, bLen); i++) {
+    const charA = i < aLen ? a.charCodeAt(i) : 0;
+    const charB = i < bLen ? b.charCodeAt(i) : 0;
+    result |= charA ^ charB;
+  }
+  return result === 0;
+};
+
 const MENU_ITEMS = [
   {
     name: "Dashboard",
@@ -71,6 +87,12 @@ export default function CustomDrawerContent(props) {
   const [isEditingName, setIsEditingName] = useState(false);
   const [tempName, setTempName] = useState(DEFAULT_USER_NAME);
   const [isSavingName, setIsSavingName] = useState(false);
+
+  // Sync Password Protection state
+  const [isSyncPasswordModalVisible, setIsSyncPasswordModalVisible] = useState(false);
+  const [syncPasswordInput, setSyncPasswordInput] = useState("");
+  const [syncPasswordError, setSyncPasswordError] = useState(null);
+  const [showSyncPassword, setShowSyncPassword] = useState(false);
 
   // Calculate current YYYY-MM key
   const today = new Date();
@@ -194,8 +216,54 @@ export default function CustomDrawerContent(props) {
     }
   }, [isSavingName]);
 
-  const handleManualSync = async () => {
+  const handleRequestSync = useCallback(() => {
+    if (syncing) return; // Debounce guard against re-invocations
+    setSyncPasswordInput("");
+    setSyncPasswordError(null);
+    setShowSyncPassword(false);
+    setIsSyncPasswordModalVisible(true);
+  }, [syncing]);
+
+  const handleCloseSyncPasswordModal = useCallback(() => {
     if (syncing) return;
+    setIsSyncPasswordModalVisible(false);
+    setSyncPasswordInput("");
+    setSyncPasswordError(null);
+    setShowSyncPassword(false);
+  }, [syncing]);
+
+  const handleVerifyPasswordAndSync = useCallback(async () => {
+    if (syncing) return; // Debounce guard
+
+    const configuredPassword = (
+      process.env.EXPO_PUBLIC_SYNC_PASSWORD ||
+      process.env.EXPO_PUBLIC_ADMIN_PASSWORD ||
+      process.env.SYNC_PASSWORD ||
+      ""
+    ).trim();
+
+    if (!configuredPassword) {
+      setSyncPasswordError("Sync password not set in .env (EXPO_PUBLIC_SYNC_PASSWORD)");
+      return;
+    }
+
+    const entered = (syncPasswordInput ?? "").trim();
+    if (!entered) {
+      setSyncPasswordError("Please enter the password");
+      return;
+    }
+
+    if (!timingSafeEqual(entered, configuredPassword)) {
+      setSyncPasswordError("Incorrect password. Access denied.");
+      return;
+    }
+
+    // Password verified! Close modal and execute sync
+    setIsSyncPasswordModalVisible(false);
+    setSyncPasswordInput("");
+    setSyncPasswordError(null);
+    setShowSyncPassword(false);
+
     try {
       setSyncing(true);
       const result = await syncAll();
@@ -214,10 +282,13 @@ export default function CustomDrawerContent(props) {
           `${result.errors.length} item(s) could not be synced and will be retried.\n${result.errors[0]?.message || ""}`,
         );
       }
+    } catch (error) {
+      console.error("[CustomDrawer] Sync failed:", error);
+      Alert.alert("Sync Failed", error?.message || "An unexpected error occurred during sync.");
     } finally {
       setSyncing(false);
     }
-  };
+  }, [syncing, syncPasswordInput]);
 
   const isActive = (itemRoute) => {
     if (itemRoute === "/(tabs)") {
@@ -373,7 +444,7 @@ export default function CustomDrawerContent(props) {
           </Text>
 
           <TouchableOpacity
-            onPress={handleManualSync}
+            onPress={handleRequestSync}
             disabled={syncing}
             className={`w-full py-3.5 rounded-2xl flex-row items-center justify-center shadow-sm ${
               syncing ? "bg-blue-300" : "bg-blue-600"
@@ -521,6 +592,121 @@ export default function CustomDrawerContent(props) {
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Text className="text-sm font-bold text-white">Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* 🔒 Password Protection Modal for Database Sync */}
+      <Modal
+        visible={isSyncPasswordModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={handleCloseSyncPasswordModal}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          className="flex-1 justify-center items-center bg-black/60 px-5"
+        >
+          <Pressable
+            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            onPress={handleCloseSyncPasswordModal}
+          />
+          <View className="w-full max-w-sm bg-white dark:bg-zinc-800 rounded-3xl p-6 border border-gray-100 dark:border-zinc-700 shadow-2xl">
+            <View className="flex-row items-center justify-between mb-4">
+              <View className="flex-row items-center gap-3">
+                <View className="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-900/30 items-center justify-center">
+                  <Ionicons name="lock-closed" size={20} color="#D97706" />
+                </View>
+                <View>
+                  <Text className="text-lg font-bold text-gray-900 dark:text-gray-100">
+                    Sync Authorization
+                  </Text>
+                  <Text className="text-xs text-gray-400 dark:text-gray-500">
+                    Enter password to sync database
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={handleCloseSyncPasswordModal}
+                disabled={syncing}
+                className="p-1 rounded-full bg-gray-100 dark:bg-zinc-700"
+              >
+                <Ionicons
+                  name="close"
+                  size={18}
+                  color={isDark ? "#D1D5DB" : "#6B7280"}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <Text className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+              Sync Password
+            </Text>
+
+            <View className="relative w-full mb-1">
+              <TextInput
+                value={syncPasswordInput}
+                onChangeText={(text) => {
+                  setSyncPasswordInput(text);
+                  if (syncPasswordError) setSyncPasswordError(null);
+                }}
+                placeholder="Enter password"
+                placeholderTextColor={isDark ? "#71717A" : "#9CA3AF"}
+                secureTextEntry={!showSyncPassword}
+                autoFocus={true}
+                returnKeyType="done"
+                onSubmitEditing={handleVerifyPasswordAndSync}
+                className="w-full bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-2xl px-4 py-3.5 pr-12 text-base text-gray-900 dark:text-gray-100 font-semibold"
+              />
+              <TouchableOpacity
+                onPress={() => setShowSyncPassword((prev) => !prev)}
+                className="absolute right-3.5 top-3.5 p-1"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons
+                  name={showSyncPassword ? "eye-off-outline" : "eye-outline"}
+                  size={20}
+                  color={isDark ? "#9CA3AF" : "#6B7280"}
+                />
+              </TouchableOpacity>
+            </View>
+
+            {syncPasswordError ? (
+              <View className="flex-row items-center gap-1.5 mt-1.5 mb-4 px-1">
+                <Ionicons name="alert-circle" size={14} color="#EF4444" />
+                <Text className="text-xs font-semibold text-red-500 dark:text-red-400">
+                  {syncPasswordError}
+                </Text>
+              </View>
+            ) : (
+              <View className="mb-4" />
+            )}
+
+            <View className="flex-row gap-3">
+              <TouchableOpacity
+                onPress={handleCloseSyncPasswordModal}
+                disabled={syncing}
+                className="flex-1 py-3.5 rounded-2xl border border-gray-200 dark:border-zinc-700 items-center justify-center bg-gray-100 dark:bg-zinc-700/60"
+              >
+                <Text className="text-sm font-bold text-gray-700 dark:text-gray-300">
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleVerifyPasswordAndSync}
+                disabled={syncing}
+                className={`flex-1 py-3.5 rounded-2xl items-center justify-center ${
+                  syncing ? "bg-blue-400" : "bg-blue-600"
+                }`}
+              >
+                {syncing ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text className="text-sm font-bold text-white">Verify & Sync</Text>
                 )}
               </TouchableOpacity>
             </View>
