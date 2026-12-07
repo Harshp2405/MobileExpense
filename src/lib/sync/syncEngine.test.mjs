@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createSyncEngine, removeWithCascade } from "./syncEngine.js";
 import { createSqliteStore, createWebStore } from "./syncStores.js";
 import { migrateDatabase } from "../db/syncMigrations.js";
+import { getBrokenTransfers, repairTransfer } from "./transferRepair.js";
 
 const sqliteDriver = (db) => ({
   all: (sql, params = []) => db.prepare(sql).all(...params),
@@ -355,4 +356,73 @@ test("offline sync keeps cursors and queues, and partial failures leave rows pen
   assert.equal(partial.errors[0].message, "Rejected by test");
   const byTitle = Object.fromEntries(a.store.rows("income").map((r) => [r.title, r.syncStatus]));
   assert.deepEqual(byTitle, { Gift: "synced", Bad: "pending" });
+});
+
+for (const kind of ["sqlite", "web"]) {
+  test(`${kind}: repair a missing transfer account and retry sync without deleting data`, async () => {
+    const device = kind === "sqlite" ? nativeDevice() : { store: createWebStore(new MemoryStorage()) };
+    const { store } = device;
+    try {
+      if (device.db) device.db.exec("PRAGMA foreign_keys = OFF");
+      const bank = store.insert("accounts", { name: "Bank", type: "Bank", initialBalance: 0 });
+      const cash = store.insert("accounts", { name: "Replacement Cash", type: "Cash", initialBalance: 0 });
+      const transfer = store.insert("transfers", { fromAccountId: 999, toAccountId: bank, amount: 25, month: "2025-05", note: "Old cash" });
+      if (device.db) device.db.exec("PRAGMA foreign_keys = ON");
+      store.insert("expenses", { title: "New expense", amount: 5, month: "2025-05" });
+      const server = createFakeServer();
+      const engine = engineFor(store, server);
+      const initial = await engine.syncAll();
+      assert.equal(initial.ok, false);
+      assert.match(initial.errors[0].message, /references a missing accounts row/);
+      assert.equal(store.rows("expenses")[0].syncStatus, "synced");
+      const row = getBrokenTransfers(store).transfers[0];
+      assert.equal(row.id, transfer);
+      repairTransfer(store, transfer, row.snapshot, { fromAccountId: cash });
+      assert.equal(store.rows("transfers")[0].syncStatus, "pending");
+      const result = await engine.syncAll();
+      assert.equal(result.ok, true, JSON.stringify(result.errors));
+      assert.equal(getBrokenTransfers(store).transfers.length, 0);
+      const saved = store.rows("transfers")[0];
+      assert.equal(saved.fromAccountId, cash);
+      assert.equal(saved.toAccountId, bank);
+      assert.equal(saved.note, "Old cash");
+      assert.equal(saved.syncStatus, "synced");
+      assert.equal([...server.data.transfers.values()][0].fromAccountName, "Replacement Cash");
+      assert.equal((await engine.syncAll()).ok, true);
+      assert.equal(server.data.transfers.size, 1);
+    } finally { device.db?.close(); }
+  });
+}
+
+test("repair requires distinct existing accounts, unchanged data and explicit replacements", () => {
+  const { db, store } = nativeDevice();
+  try {
+    db.exec("PRAGMA foreign_keys = OFF");
+    const bank = store.insert("accounts", { name: "Bank", type: "Bank", initialBalance: 0 });
+    const cash = store.insert("accounts", { name: "Cash", type: "Cash", initialBalance: 0 });
+    const id = store.insert("transfers", { fromAccountId: 999, toAccountId: bank, amount: 10, month: "2025-05" });
+    db.exec("PRAGMA foreign_keys = ON");
+    const original = getBrokenTransfers(store).transfers[0];
+    assert.throws(() => repairTransfer(store, id, original.snapshot, {}), /Select an existing/);
+    assert.throws(() => repairTransfer(store, id, original.snapshot, { fromAccountId: bank }), /must be different/);
+    assert.throws(() => repairTransfer(store, id, original.snapshot, { fromAccountId: cash, toAccountId: cash }), /existing account cannot/);
+    store.update("transfers", id, { amount: 20 });
+    assert.throws(() => repairTransfer(store, id, original.snapshot, { fromAccountId: cash }), /changed/);
+    assert.equal(store.rows("transfers")[0].fromAccountId, 999);
+    const newRow = getBrokenTransfers(store).transfers[0];
+    store.remove("accounts", cash);
+    assert.throws(() => repairTransfer(store, id, newRow.snapshot, { fromAccountId: cash }), /Select an existing/);
+  } finally { db.close(); }
+});
+
+test("both missing transfer sides must be repaired to different accounts", () => {
+  const storage = new MemoryStorage();
+  const store = createWebStore(storage);
+  const bank = store.insert("accounts", { name: "Bank", type: "Bank", initialBalance: 0 });
+  const cash = store.insert("accounts", { name: "Cash", type: "Cash", initialBalance: 0 });
+  const id = store.insert("transfers", { fromAccountId: 1, toAccountId: 2, amount: 10, month: "2025-05" });
+  const row = getBrokenTransfers(store).transfers[0];
+  assert.throws(() => repairTransfer(store, id, row.snapshot, { fromAccountId: cash }), /Select an existing/);
+  repairTransfer(store, id, row.snapshot, { fromAccountId: cash, toAccountId: bank });
+  assert.equal(getBrokenTransfers(store).transfers.length, 0);
 });

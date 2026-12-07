@@ -20,6 +20,7 @@ import { syncAll } from "../lib/sync/syncManager";
 import { useThemePersist } from "../lib/utils/useThemePersist";
 import { getItem, setItem } from "../lib/utils/storage";
 import { toastMessage } from "../lib/utils/helperFunctions";
+import TransferRepair from "./TransferRepair";
 
 const USER_NAME_KEY = "user_profile_name";
 const DEFAULT_USER_NAME = "Buddy";
@@ -459,6 +460,8 @@ export default function CustomDrawerContent(props) {
               {syncing ? "Syncing Store..." : "Sync Database Now"}
             </Text>
           </TouchableOpacity>
+
+          <TransferRepair disabled={syncing} />
 
           {lastSyncTime ? (
             <Text className="text-gray-400 text-[10px] text-center mt-3 font-semibold">

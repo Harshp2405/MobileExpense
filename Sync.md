@@ -137,6 +137,13 @@ Affected rows become `pending`. A `404` on delete counts as already deleted. Row
 - `syncAll()`: syncs every table. Concurrent calls share one pass, and a change made during a pass triggers one more pass. It never rejects; it resolves to `{ ok, offline, pushed, pulled, removed, deleted, errors }`.
 - `startAutoSync()`: called by [_layout.jsx](src/app/_layout.jsx) once the database is ready. It syncs when the device comes online, and 2 seconds after any local write (every mutation in [queries.js](src/lib/db/queries.js) calls `notifyLocalChange()`).
 - The drawer's manual sync reports success, offline, or how many items failed.
+- If an older transfer references a deleted account, open the drawer's **Repair
+  missing transfer accounts**. Review its amount, date and existing side, select
+  an existing replacement for each missing side, and confirm. The source and
+  destination must differ. Reassignment changes account balances; nothing is
+  assigned or deleted automatically. The app marks the transfer pending and
+  retries sync, reporting any remaining failure. Create another account first if
+  necessary, and refresh the Accounts screen after repair.
 
 Run the mobile tests (the sync suite uses in-memory SQLite, localStorage and a fake backend):
 
