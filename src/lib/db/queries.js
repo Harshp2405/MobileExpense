@@ -13,6 +13,7 @@ import { eq, desc, sum, asc , and  , count } from "drizzle-orm";
 import { Platform } from "react-native";
 import { deleteLocalImage } from "../utils/imageManager";
 import { expoSqliteDriver, migrateDatabase } from "./syncMigrations";
+import { updateFuelLogInStore } from "./fuelLog";
 import { removeWithCascade } from "../sync/syncEngine";
 import {
   getLocalSyncStore,
@@ -540,6 +541,12 @@ export const updateFuelLogEndReading = async (id, endKm) => {
   return changed({ success: true });
 };
 
+export const updateFuelLog = async (id, fields) => {
+  const store = getLocalSyncStore();
+  if (!store) throw new Error("Database not initialized");
+  return changed(updateFuelLogInStore(store, id, fields));
+};
+
 export const deleteFuelLog = async (id) => {
   const { success } = deleteWithSync("fuelLogs", id);
   return { success };
@@ -553,7 +560,7 @@ export const calculateFuelAverage = (logs) => {
     totalCost = 0;
   for (const log of logs) {
     const driven =
-      log.startKm && log.odometerKm ? log.odometerKm - log.startKm : 0;
+      log.startKm != null && log.odometerKm != null ? log.odometerKm - log.startKm : 0;
     if (driven > 0) {
       totalKm += driven;
       totalLitres += log.litres;

@@ -32,6 +32,14 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Edit a fuel fill-up
+
+In the Fuel tab, swipe a fill-up right and tap **Edit**. Update the readings,
+litres, price, date or note; leave the end reading blank for a pending fill-up.
+The cost and reporting month are recalculated when saved, and the change is
+queued for sync. Swipe left to delete, or tap a pending fill-up to add its end
+reading as before.
+
 ## Import and export the local database
 
 Open **Settings > Import / Export Database**.

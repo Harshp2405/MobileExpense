@@ -23,7 +23,14 @@ import {
     deleteFuelLog,
     calculateFuelAverage,
     updateFuelLogEndReading,
+    updateFuelLog,
 } from "../../lib/db/queries";
+import { normalizeFuelLog } from "../../lib/db/fuelLog";
+
+const todayDate = () => {
+    const now = new Date();
+    return `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
+};
 
 const Fuel = () => {
     const { colorScheme } = useColorScheme();
@@ -32,14 +39,17 @@ const Fuel = () => {
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
     const [saving, setSaving] = useState(false);
+    const savingRef = useRef(false);
 
     const [startKm, setStartKm] = useState("");
     const [endKm, setEndKm] = useState("");
     const [editingLog, setEditingLog] = useState(null);
+    const [editingFuelId, setEditingFuelId] = useState(null);
     const [editEndKm, setEditEndKm] = useState("");
     const [litres, setLitres] = useState("");
     const [pricePerLitre, setPricePerLitre] = useState("");
     const [note, setNote] = useState("");
+    const [date, setDate] = useState(todayDate);
 
     // Live calculations for form preview
     const kmDriven =
@@ -67,42 +77,47 @@ const Fuel = () => {
 
     const stats = calculateFuelAverage(logs);
 
+    const resetForm = () => {
+        setStartKm("");
+        setEndKm("");
+        setLitres("");
+        setPricePerLitre("");
+        setNote("");
+        setDate(todayDate());
+        setEditingFuelId(null);
+    };
+
+    const handleEdit = (item) => {
+        if (savingRef.current) return;
+        swipeableRefs.current[item.id]?.close();
+        setEditingFuelId(item.id);
+        setStartKm(String(item.startKm));
+        setEndKm(item.odometerKm == null ? "" : String(item.odometerKm));
+        setLitres(String(item.litres));
+        setPricePerLitre(String(item.pricePerLitre));
+        setDate(item.date);
+        setNote(item.note || "");
+        setModalVisible(true);
+    };
+
     const handleSave = async () => {
-        if (!startKm.trim() || !litres.trim() || !pricePerLitre.trim()) {
-            Alert.alert("Error", "Start km, Litres, and Price are required");
-            return;
-        }
-        const s = parseFloat(startKm);
-        const e = endKm.trim() ? parseFloat(endKm) : null;
-        if (e !== null && e <= s) {
-            Alert.alert("Error", "End km must be greater than Start km");
-            return;
-        }
+        if (savingRef.current) return;
+        savingRef.current = true;
         try {
+            const values = normalizeFuelLog({ startKm, odometerKm: endKm, litres, pricePerLitre, date, note });
             setSaving(true);
-            const today = new Date();
-            const dd = String(today.getDate()).padStart(2, "0");
-            const mm = String(today.getMonth() + 1).padStart(2, "0");
-            const yyyy = today.getFullYear();
-            await addFuelLog({
-                odometerKm: e,
-                startKm: s,
-                litres: parseFloat(litres),
-                pricePerLitre: parseFloat(pricePerLitre),
-                date: `${dd}/${mm}/${yyyy}`,
-                month: `${yyyy}-${mm}`,
-                note: note.trim(),
-            });
-            setStartKm("");
-            setEndKm("");
-            setLitres("");
-            setPricePerLitre("");
-            setNote("");
+            if (editingFuelId == null) await addFuelLog(values);
+            else await updateFuelLog(editingFuelId, values);
+            resetForm();
             setModalVisible(false);
             await loadData();
         } catch (e) {
-            Alert.alert("Error", "Failed to save");
+            console.error("[Fuel.handleSave] Failed", e);
+            const message = e.message || "Failed to save fuel log";
+            if (Platform.OS === "web") window.alert(message);
+            else Alert.alert("Error", message);
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     };
@@ -132,6 +147,16 @@ const Fuel = () => {
         >
             <Ionicons name="trash-outline" size={22} color="white" />
             <Text className="text-white text-xs font-bold mt-1">Delete</Text>
+        </TouchableOpacity>
+    );
+
+    const renderLeftActions = (item) => (
+        <TouchableOpacity
+            onPress={() => handleEdit(item)}
+            className="bg-blue-600 justify-center items-center w-20 rounded-2xl mb-3"
+        >
+            <Ionicons name="create-outline" size={22} color="white" />
+            <Text className="text-white text-xs font-bold mt-1">Edit</Text>
         </TouchableOpacity>
     );
 
@@ -173,7 +198,7 @@ const Fuel = () => {
                                     Fuel Tracker
                                 </Text>
                                 <TouchableOpacity
-                                    onPress={() => setModalVisible(true)}
+                                    onPress={() => { resetForm(); setModalVisible(true); }}
                                     className="bg-blue-600 w-10 h-10 rounded-full items-center justify-center"
                                 >
                                     <Ionicons name="add" size={22} color="white" />
@@ -263,12 +288,13 @@ const Fuel = () => {
                     renderItem={({ item }) => {
                         const isPending = item.odometerKm == null;
                         const driven =
-                            !isPending && item.startKm ? item.odometerKm - item.startKm : 0;
+                            !isPending && item.startKm != null ? item.odometerKm - item.startKm : 0;
                         const mileage =
                             driven > 0 && item.litres ? driven / item.litres : null;
                         return (
                             <Swipeable
                                 renderRightActions={() => renderRightActions(item.id)}
+                                renderLeftActions={() => renderLeftActions(item)}
                                 ref={(ref) => {
                                     swipeableRefs.current[item.id] = ref;
                                 }}
@@ -334,15 +360,17 @@ const Fuel = () => {
             )}
 
             {/* Add Fill-up Modal */}
-            <Modal visible={modalVisible} animationType="slide" transparent>
+            <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => {
+                if (!saving) { setModalVisible(false); resetForm(); }
+            }}>
             <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
                 <View className="flex-1 justify-end bg-black/40 dark:bg-black/60">
-                    <View className="bg-white dark:bg-zinc-800 rounded-t-3xl p-6">
+                    <View className="bg-white dark:bg-zinc-800 rounded-t-3xl p-6 max-h-[85%]">
                         <View className="flex-row justify-between items-center mb-6">
                             <Text className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                                Add Fill-up
+                                {editingFuelId == null ? "Add Fill-up" : "Edit Fill-up"}
                             </Text>
-                            <TouchableOpacity onPress={() => setModalVisible(false)}>
+                            <TouchableOpacity disabled={saving} onPress={() => { setModalVisible(false); resetForm(); }}>
                                 <Ionicons
                                     name="close"
                                     size={24}
@@ -408,6 +436,17 @@ const Fuel = () => {
                             />
 
                             <Text className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+                                Date (DD/MM/YYYY or YYYY-MM-DD) *
+                            </Text>
+                            <TextInput
+                                value={date}
+                                onChangeText={setDate}
+                                placeholder="DD/MM/YYYY"
+                                className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl px-4 py-3 text-base text-gray-900 dark:text-gray-100 mb-4"
+                                placeholderTextColor={isDark ? "#6B7280" : "#9CA3AF"}
+                            />
+
+                            <Text className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                                 Note (optional)
                             </Text>
                             <TextInput
@@ -436,7 +475,7 @@ const Fuel = () => {
                                 className={`rounded-2xl py-4 items-center ${saving ? "bg-blue-300" : "bg-blue-600"}`}
                             >
                                 <Text className="text-white font-bold text-base">
-                                    {saving ? "Saving..." : "Save Fill-up"}
+                                    {saving ? "Saving..." : editingFuelId == null ? "Save Fill-up" : "Update Fill-up"}
                                 </Text>
                             </TouchableOpacity>
                             <View className="h-8" />

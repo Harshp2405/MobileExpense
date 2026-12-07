@@ -5,6 +5,7 @@ import { createSyncEngine, removeWithCascade } from "./syncEngine.js";
 import { createSqliteStore, createWebStore } from "./syncStores.js";
 import { migrateDatabase } from "../db/syncMigrations.js";
 import { getBrokenTransfers, repairTransfer } from "./transferRepair.js";
+import { normalizeFuelLog, updateFuelLogInStore } from "../db/fuelLog.js";
 
 const sqliteDriver = (db) => ({
   all: (sql, params = []) => db.prepare(sql).all(...params),
@@ -425,4 +426,51 @@ test("both missing transfer sides must be repaired to different accounts", () =>
   assert.throws(() => repairTransfer(store, id, row.snapshot, { fromAccountId: cash }), /Select an existing/);
   repairTransfer(store, id, row.snapshot, { fromAccountId: cash, toAccountId: bank });
   assert.equal(getBrokenTransfers(store).transfers.length, 0);
+});
+
+for (const kind of ["sqlite", "web"]) {
+  test(`${kind}: editing a synced fuel log persists its identity, recalculates cost and syncs`, async () => {
+    const device = kind === "sqlite" ? nativeDevice() : { store: createWebStore(new MemoryStorage()) };
+    const { store } = device;
+    try {
+      const id = store.insert("fuelLogs", {
+        startKm: 100, odometerKm: 200, litres: 2, pricePerLitre: 100,
+        totalCost: 200, date: "03/05/2025", month: "2025-05", note: "Before",
+      });
+      const server = createFakeServer();
+      const engine = engineFor(store, server);
+      assert.equal((await engine.syncAll()).ok, true);
+      const before = store.rows("fuelLogs")[0];
+      updateFuelLogInStore(store, id, {
+        startKm: "120", odometerKm: "", litres: "3.5", pricePerLitre: "110",
+        date: "01/06/2025", note: " Updated ",
+      });
+      const updated = store.rows("fuelLogs")[0];
+      assert.equal(updated.remoteId, before.remoteId);
+      assert.equal(updated.syncStatus, "pending");
+      assert.equal(updated.odometerKm, null);
+      assert.equal(updated.totalCost, 385);
+      assert.equal(updated.month, "2025-06");
+      assert.equal(updated.note, "Updated");
+      assert.equal((await engine.syncAll()).ok, true);
+      const [remote] = server.data.fuelLogs.values();
+      assert.equal(remote.totalCost, 385);
+      assert.equal(remote.odometerKm, null);
+      assert.equal(remote.month, "2025-06");
+      assert.equal(server.data.fuelLogs.size, 1);
+    } finally { device.db?.close(); }
+  });
+}
+
+test("fuel edit validation rejects invalid numbers, dates and missing rows without writes", () => {
+  const valid = { startKm: "0", odometerKm: "", litres: "2", pricePerLitre: "100", date: "29/02/2024", note: "" };
+  assert.equal(normalizeFuelLog(valid).totalCost, 200);
+  assert.equal(normalizeFuelLog({ ...valid, date: "2024-02-29" }).month, "2024-02");
+  for (const patch of [
+    { startKm: "-1" }, { startKm: "NaN" }, { odometerKm: "0" },
+    { litres: "0" }, { pricePerLitre: "Infinity" }, { date: "29/02/2025" },
+  ]) assert.throws(() => normalizeFuelLog({ ...valid, ...patch }));
+  const store = createWebStore(new MemoryStorage());
+  assert.throws(() => updateFuelLogInStore(store, 123, valid), /no longer exists/);
+  assert.equal(store.rows("fuelLogs").length, 0);
 });
