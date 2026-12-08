@@ -13,11 +13,12 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useFocusEffect } from "expo-router";
 import {
   getAccountsWithBalances,
   addAccount,
+  updateAccount,
   deleteAccount,
   addTransfer,
   getAllIncome,
@@ -46,6 +47,8 @@ export default function AccountsScreen() {
 
   const [modalVisible, setModalVisible] = useState(false);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [editingAccountId, setEditingAccountId] = useState(null);
   const [name, setName] = useState("");
   const [type, setType] = useState(ACCOUNT_TYPES[0]);
   const [color, setColor] = useState(COLORS[0]);
@@ -101,10 +104,29 @@ export default function AccountsScreen() {
   };
 
   const resetForm = () => {
+    setEditingAccountId(null);
     setName("");
     setType(ACCOUNT_TYPES[0]);
     setColor(COLORS[0]);
     setInitialBalance("");
+  };
+
+  const openAccountForm = (account = null) => {
+    if (savingRef.current) return;
+    if (account) {
+      setEditingAccountId(account.id);
+      setName(account.name);
+      setType(account.type);
+      setColor(account.color || COLORS[0]);
+      setInitialBalance(String(account.initialBalance ?? 0));
+    } else resetForm();
+    setModalVisible(true);
+  };
+
+  const closeAccountForm = () => {
+    if (savingRef.current) return;
+    setModalVisible(false);
+    resetForm();
   };
 
   const resetIncomeForm = () => {
@@ -211,24 +233,38 @@ export default function AccountsScreen() {
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (!name.trim()) {
-      Alert.alert("Error", "Account name is required");
+      if (Platform.OS === "web") window.alert("Account name is required");
+      else Alert.alert("Error", "Account name is required");
       return;
     }
+    const balance = initialBalance.trim() === "" ? 0 : Number(initialBalance);
+    if (!Number.isFinite(balance)) {
+      if (Platform.OS === "web") window.alert("Initial balance must be a valid number");
+      else Alert.alert("Error", "Initial balance must be a valid number");
+      return;
+    }
+    savingRef.current = true;
     try {
       setSaving(true);
-      await addAccount({
+      const values = {
         name: name.trim(),
         type,
         color,
-        initialBalance: parseFloat(initialBalance) || 0,
-      });
+        initialBalance: balance,
+      };
+      if (editingAccountId == null) await addAccount(values);
+      else await updateAccount(editingAccountId, values);
       resetForm();
       setModalVisible(false);
       await loadData();
     } catch (error) {
-      Alert.alert("Error", error.message || "Failed to save account");
+      console.error("[Accounts.handleSave] Failed", error);
+      if (Platform.OS === "web") window.alert(error.message || "Failed to save account");
+      else Alert.alert("Error", error.message || "Failed to save account");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -323,7 +359,7 @@ export default function AccountsScreen() {
                     <Ionicons name="swap-horizontal" size={20} color="#2563EB" />
                   </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={() => setModalVisible(true)}
+                    onPress={() => openAccountForm()}
                     className="bg-blue-600 w-10 h-10 rounded-full items-center justify-center shadow-sm"
                   >
                     <Ionicons name="add" size={24} color="white" />
@@ -419,6 +455,13 @@ export default function AccountsScreen() {
               <Text className="text-lg font-bold text-gray-900 dark:text-gray-100 mr-3">
                 ₹{item.balance.toFixed(2)}
               </Text>
+              <TouchableOpacity
+                onPress={() => openAccountForm(item)}
+                accessibilityLabel={`Edit ${item.name} account`}
+                className="w-9 h-9 rounded-full bg-blue-50 dark:bg-blue-900/30 items-center justify-center mr-1"
+              >
+                <Ionicons name="create-outline" size={17} color="#2563EB" />
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => handleDelete(item.id, item.name)}
                 className="w-8 h-8 rounded-full bg-red-50 dark:bg-red-900/30 items-center justify-center"
@@ -551,8 +594,8 @@ export default function AccountsScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Add Account Modal */}
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      {/* Account Form */}
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={closeAccountForm}>
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -561,13 +604,12 @@ export default function AccountsScreen() {
             <View className="bg-white dark:bg-zinc-800 rounded-t-3xl p-6 max-h-[85%]">
               <View className="flex-row justify-between items-center mb-6">
                 <Text className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                  Add Account
+                  {editingAccountId == null ? "Add Account" : "Edit Account"}
                 </Text>
                 <TouchableOpacity
-                  onPress={() => {
-                    resetForm();
-                    setModalVisible(false);
-                  }}
+                  onPress={closeAccountForm}
+                  disabled={saving}
+                  accessibilityLabel="Close account form"
                 >
                   <Ionicons name="close" size={24} color="#6B7280" />
                 </TouchableOpacity>
@@ -625,6 +667,9 @@ export default function AccountsScreen() {
                 <Text className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                   Initial Balance
                 </Text>
+                <Text className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+                  Opening amount, not the current balance. Income, expenses and transfers are applied separately.
+                </Text>
                 <TextInput
                   value={initialBalance}
                   onChangeText={setInitialBalance}
@@ -640,7 +685,7 @@ export default function AccountsScreen() {
                   className={`rounded-2xl py-4 items-center ${saving ? "bg-blue-300" : "bg-blue-600"}`}
                 >
                   <Text className="text-white font-bold text-base">
-                    {saving ? "Saving..." : "Add Account"}
+                    {saving ? "Saving..." : editingAccountId == null ? "Add Account" : "Update Account"}
                   </Text>
                 </TouchableOpacity>
                 <View className="h-8" />

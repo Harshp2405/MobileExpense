@@ -34,11 +34,21 @@ You can start developing by editing the files inside the **app** directory. This
 
 ## Edit a fuel fill-up
 
-In the Fuel tab, swipe a fill-up right and tap **Edit**. Update the readings,
+In the Fuel tab, swipe a fill-up right and tap **Edit**, or tap its pencil icon.
+Update the readings,
 litres, price, date or note; leave the end reading blank for a pending fill-up.
 The cost and reporting month are recalculated when saved, and the change is
 queued for sync. Swipe left to delete, or tap a pending fill-up to add its end
 reading as before.
+
+## Edit an account
+
+Tap the pencil icon on an account to edit its name, type, color and initial
+balance. Initial balance is the opening amount, not the current computed balance;
+income, spending and transfers are still applied separately. Saving preserves
+account and transaction identities, marks changes pending, and notifies automatic
+sync. Name changes also re-send linked expenses, income and transfers because the
+server links them by name. Duplicate account names are rejected.
 
 ## Import and export the local database
 

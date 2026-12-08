@@ -14,6 +14,7 @@ import { Platform } from "react-native";
 import { deleteLocalImage } from "../utils/imageManager";
 import { expoSqliteDriver, migrateDatabase } from "./syncMigrations";
 import { updateFuelLogInStore } from "./fuelLog";
+import { updateAccountInStore } from "./account";
 import { removeWithCascade } from "../sync/syncEngine";
 import {
   getLocalSyncStore,
@@ -793,6 +794,12 @@ export const addAccount = async ({ name, type, color, initialBalance }) => {
     .returning();
   return changed(result[0]);
 };
+export const updateAccount = async (id, fields) => {
+  const store = getLocalSyncStore();
+  if (!store) throw new Error("Database not initialized");
+  return changed(updateAccountInStore(store, id, fields));
+};
+
 // Unassigns the account's expenses/income and deletes its transfers.
 export const deleteAccount = async (id) => {
   const { success } = deleteWithSync("accounts", id);

@@ -6,6 +6,7 @@ import { createSqliteStore, createWebStore } from "./syncStores.js";
 import { migrateDatabase } from "../db/syncMigrations.js";
 import { getBrokenTransfers, repairTransfer } from "./transferRepair.js";
 import { normalizeFuelLog, updateFuelLogInStore } from "../db/fuelLog.js";
+import { updateAccountInStore } from "../db/account.js";
 
 const sqliteDriver = (db) => ({
   all: (sql, params = []) => db.prepare(sql).all(...params),
@@ -473,4 +474,70 @@ test("fuel edit validation rejects invalid numbers, dates and missing rows witho
   const store = createWebStore(new MemoryStorage());
   assert.throws(() => updateFuelLogInStore(store, 123, valid), /no longer exists/);
   assert.equal(store.rows("fuelLogs").length, 0);
+});
+
+for (const kind of ["sqlite", "web"]) {
+  test(`${kind}: account edits sync name, type and opening balance while preserving links`, async () => {
+    const device = kind === "sqlite" ? nativeDevice() : { store: createWebStore(new MemoryStorage()) };
+    const other = nativeDevice();
+    const { store } = device;
+    try {
+      const { bank } = seedAllTables(store);
+      const server = createFakeServer();
+      const engine = engineFor(store, server);
+      assert.equal((await engine.syncAll()).ok, true);
+      assert.equal((await engineFor(other.store, server).syncAll()).ok, true);
+      const before = store.rows("accounts").find((row) => row.id === bank);
+      updateAccountInStore(store, bank, { name: " Savings ", type: "Wallet", initialBalance: -25, color: "#10B981" });
+      const updated = store.rows("accounts").find((row) => row.id === bank);
+      assert.equal(updated.remoteId, before.remoteId);
+      assert.equal(updated.createdAt, before.createdAt);
+      assert.equal(updated.initialBalance, -25);
+      assert.equal(updated.syncStatus, "pending");
+      for (const entity of ["expenses", "income", "transfers"]) assert.equal(store.rows(entity)[0].syncStatus, "pending");
+      assert.equal((await engine.syncAll()).ok, true);
+      assert.equal(server.data.accounts.size, 2);
+      assert.equal(server.data.accounts.get(before.remoteId).name, "Savings");
+      assert.equal(server.data.accounts.get(before.remoteId).type, "Wallet");
+      assert.equal([...server.data.expenses.values()][0].accountName, "Savings");
+      assert.equal([...server.data.income.values()][0].accountName, "Savings");
+      assert.equal([...server.data.transfers.values()][0].fromAccountName, "Savings");
+      assert.equal((await engineFor(other.store, server).syncAll()).ok, true);
+      const downloaded = other.store.rows("accounts").find((row) => row.remoteId === before.remoteId);
+      assert.equal(downloaded.initialBalance, -25);
+      assert.equal(downloaded.type, "Wallet");
+      assert.equal(other.store.rows("expenses")[0].accountId, downloaded.id);
+      assert.equal(store.rows("income")[0].accountId, bank);
+    } finally { device.db?.close(); other.db.close(); }
+  });
+}
+
+test("account editing rejects duplicates and invalid values without changing stored data", () => {
+  const store = createWebStore(new MemoryStorage());
+  const first = store.insert("accounts", { name: "Cash", type: "Cash", initialBalance: 0 });
+  store.insert("accounts", { name: "Bank", type: "Bank", initialBalance: 0 });
+  const fields = { name: "Cash", type: "Cash", initialBalance: 20 };
+  const before = JSON.stringify(store.rows("accounts"));
+  for (const patch of [{ name: " bank " }, { name: "" }, { type: "Unknown" }, { initialBalance: "abc" }, { initialBalance: Infinity }]) {
+    assert.throws(() => updateAccountInStore(store, first, { ...fields, ...patch }));
+    assert.equal(JSON.stringify(store.rows("accounts")), before);
+  }
+  assert.throws(() => updateAccountInStore(store, 999, fields), /no longer exists/);
+});
+
+test("account rename rolls back if a linked transaction update fails", () => {
+  const { db, store } = nativeDevice();
+  try {
+    const { bank } = seedAllTables(store);
+    const before = JSON.stringify(store.rows("accounts"));
+    const originalUpdate = store.update;
+    store.update = (entity, ...args) => {
+      if (entity === "income") throw new Error("Injected write failure");
+      return originalUpdate(entity, ...args);
+    };
+    assert.throws(() => updateAccountInStore(store, bank, {
+      name: "Savings", type: "Bank", initialBalance: 30,
+    }), /Injected write failure/);
+    assert.equal(JSON.stringify(store.rows("accounts")), before);
+  } finally { db.close(); }
 });

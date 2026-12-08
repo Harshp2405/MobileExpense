@@ -37,7 +37,8 @@ function harness(initialLog) {
     "react-native": native,
     "@expo/vector-icons": { Ionicons: "Ionicons" },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "react-native-gesture-handler/ReanimatedSwipeable": { default: "Swipeable" },
+    "react-native-gesture-handler/Swipeable": { default: "Swipeable" },
+    "react-native-gesture-handler": { RectButton: "RectButton" },
     "expo-router": { useFocusEffect: (fn) => { focus = fn; } },
     nativewind: { useColorScheme: () => ({ colorScheme: "light" }) },
     "../../lib/db/fuelLog": { normalizeFuelLog },
@@ -84,7 +85,7 @@ function text(node) {
   return node?.props ? text(node.props.children) : String(node ?? "");
 }
 function button(tree, label) {
-  const found = elements(tree).find((node) => node.type === "TouchableOpacity" && text(node).includes(label));
+  const found = elements(tree).find((node) => ["TouchableOpacity", "RectButton"].includes(node.type) && text(node).includes(label));
   assert.ok(found, `Missing button ${label}`);
   return found;
 }
@@ -145,6 +146,23 @@ test("invalid edit is not saved and closing edit resets the add form", async () 
   inputs = elements(modal).filter((node) => node.type === "TextInput");
   assert.equal(inputs[0].props.value, "");
   assert.equal(inputs[2].props.value, "");
+});
+
+test("direct fuel edit icon opens full form without triggering pending end-reading tap", async () => {
+  const item = { id: 4, startKm: 100, odometerKm: null, litres: 2, pricePerLitre: 100, totalCost: 200, date: "03/05/2025", note: "" };
+  const app = harness(item);
+  const Fuel = await app.load();
+  app.render(Fuel);
+  await app.focus();
+  const list = elements(app.render(Fuel)).find((node) => node.type === "FlatList");
+  const swipe = list.props.renderItem({ item });
+  let stopped = false;
+  elements(swipe.props.children).find((node) => node.props?.accessibilityLabel === "Edit fuel log 4")
+    .props.onPress({ stopPropagation: () => { stopped = true; } });
+  const modals = elements(app.render(Fuel)).filter((node) => node.type === "Modal" && node.props.visible);
+  assert.equal(stopped, true);
+  assert.equal(modals.length, 1);
+  assert.match(text(modals[0]), /Edit Fill-up/);
 });
 
 test("pending fuel tap still adds an end reading", async () => {

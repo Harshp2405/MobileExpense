@@ -1,4 +1,4 @@
-import {
+ import {
     View,
     Text,
     FlatList,
@@ -13,7 +13,8 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
+import Swipeable from "react-native-gesture-handler/Swipeable";
+import { RectButton } from "react-native-gesture-handler";
 import { useState, useCallback, useRef } from "react";
 import { useFocusEffect } from "expo-router";
 import { useColorScheme } from "nativewind";
@@ -141,23 +142,24 @@ const Fuel = () => {
     const swipeableRefs = useRef({});
 
     const renderRightActions = (id) => (
-        <TouchableOpacity
+        <RectButton
             onPress={() => handleDelete(id)}
-            className="bg-red-500 justify-center items-center w-20 rounded-2xl mb-3"
+            style={{ backgroundColor: "#EF4444", justifyContent: "center", alignItems: "center", width: 80, borderRadius: 16, marginBottom: 12 }}
         >
             <Ionicons name="trash-outline" size={22} color="white" />
             <Text className="text-white text-xs font-bold mt-1">Delete</Text>
-        </TouchableOpacity>
+        </RectButton>
     );
 
     const renderLeftActions = (item) => (
-        <TouchableOpacity
+        <RectButton
             onPress={() => handleEdit(item)}
-            className="bg-blue-600 justify-center items-center w-20 rounded-2xl mb-3"
+            accessibilityLabel={`Edit fuel log ${item.id}`}
+            style={{ backgroundColor: "#2563EB", justifyContent: "center", alignItems: "center", width: 80, borderRadius: 16, marginBottom: 12 }}
         >
             <Ionicons name="create-outline" size={22} color="white" />
             <Text className="text-white text-xs font-bold mt-1">Edit</Text>
-        </TouchableOpacity>
+        </RectButton>
     );
 
     const handleDelete = (id) => {
@@ -335,6 +337,16 @@ const Fuel = () => {
                                             ) : null}
                                         </View>
                                         <View className="items-end">
+                                            <TouchableOpacity
+                                                accessibilityLabel={`Edit fuel log ${item.id}`}
+                                                onPress={(event) => {
+                                                    event.stopPropagation();
+                                                    handleEdit(item);
+                                                }}
+                                                className="w-9 h-9 rounded-full bg-blue-50 dark:bg-blue-900/30 items-center justify-center mb-1"
+                                            >
+                                                <Ionicons name="create-outline" size={18} color="#2563EB" />
+                                            </TouchableOpacity>
                                             <Text className="text-base font-black text-gray-900 dark:text-gray-100">
                                                 ₹{item.totalCost.toFixed(0)}
                                             </Text>
